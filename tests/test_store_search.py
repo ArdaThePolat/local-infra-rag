@@ -36,7 +36,8 @@ def _cfg(tmp_path: Path, root: Path = DEMO) -> Config:
     return Config(
         path=tmp_path / "c.yaml",
         index_path=tmp_path / "i.db",
-        sources=[Source("demo", root)],
+        # walk the folder, not git: the result must not depend on what is committed or staged
+        sources=[Source("demo", root, git=False)],
         llm=LLMConfig(),
         embed=EmbedConfig(),
     )
