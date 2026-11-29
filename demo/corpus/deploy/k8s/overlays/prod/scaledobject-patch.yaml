@@ -1,0 +1,7 @@
+apiVersion: keda.sh/v1alpha1
+kind: ScaledObject
+metadata:
+  name: pixelpost-worker
+spec:
+  minReplicaCount: 2
+  maxReplicaCount: 50

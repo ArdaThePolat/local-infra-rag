@@ -1,0 +1,7 @@
+# Copy to .denylist (gitignored). One case-insensitive Python regex per line.
+# Put here every word that must never reach the public repo: your employer, product
+# and repo names, cloud account IDs, internal domains, cluster names, colleagues.
+# The pre-commit hook (scripts/privacy_check.py) blocks any staged line that matches.
+\bacme-internal\b
+\b123456789012\b
+corp\.example\.com

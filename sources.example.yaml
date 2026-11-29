@@ -1,0 +1,31 @@
+# Copy to sources.local.yaml (gitignored) and point it at your own repos.
+# Relative paths resolve from this file's folder; ~ is expanded.
+# With no sources.local.yaml, irag uses this file, which indexes the demo corpus.
+
+# Where the index is written. Keep a private index outside the repo.
+index_path: ~/.local/share/irag/demo.db
+
+sources:
+  - name: demo
+    path: demo/corpus
+    # Defaults shown; uncomment to change.
+    # include: ["**/*.md", "**/*.py", "**/*.tf", "**/*.yaml", "**/*.yml", "**/*.json", "**/*.sh", "**/Makefile", "**/Dockerfile"]
+    # exclude: ["**/node_modules/**", "**/.terraform/**", "**/.git/**"]
+
+# Chat model: any OpenAI-compatible server (llama-server, Ollama's /v1, ...).
+llm:
+  base_url: http://127.0.0.1:8001/v1
+  model: qwen3.5-4b
+  max_tokens: 2048        # includes any reasoning; caps reasoning loops
+  context_chars: 24000    # how much retrieved text goes into the prompt (~6k tokens)
+  # Answering from excerpts needs no long reasoning; thinking mostly adds latency.
+  chat_template_kwargs: {enable_thinking: false}
+
+# Embedding model: an OpenAI-compatible /v1/embeddings endpoint. Set enabled: false
+# to run keyword search only.
+embed:
+  enabled: true
+  base_url: http://127.0.0.1:8002/v1
+  model: qwen3-embedding-0.6b
+  # Qwen3-Embedding expects an instruction on the query side only.
+  query_template: "Instruct: Given a question about a software project, retrieve the code, config or docs that answer it\nQuery: {query}"

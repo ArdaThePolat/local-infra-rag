@@ -1,0 +1,21 @@
+# Private configuration: the paths of the repos you index and your own eval questions.
+# The privacy check refuses to commit these even if this file is changed.
+sources.local.yaml
+*.local.yaml
+.denylist
+
+# Indexes and run output
+.irag/
+*.db
+results/
+
+# Models
+*.gguf
+
+# Python
+__pycache__/
+*.pyc
+.venv/
+.pytest_cache/
+*.egg-info/
+dist/

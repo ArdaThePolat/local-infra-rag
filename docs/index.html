@@ -1,0 +1,381 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>How local-infra-rag works</title>
+<meta name="description" content="What retrieval-augmented generation (RAG) is, and how local-infra-rag uses it to answer questions about code and infrastructure repos with a small local model.">
+<style>
+:root {
+  --bg: #fbfaf7; --surface: #ffffff; --text: #1d1d1b; --muted: #5f5e58; --line: #e3e0d8;
+  --accent: #2f6f5e; --accent-soft: #e4f0ec; --warn: #9a5b13; --warn-soft: #f8ecdc;
+  --code-bg: #f3f1ec; --kw: #2c5aa0; --kw-soft: #e3ebf7; --vec: #8a3f8f; --vec-soft: #f3e6f3;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #161715; --surface: #1e1f1d; --text: #e9e7e1; --muted: #a3a199; --line: #34352f;
+    --accent: #7cc3ad; --accent-soft: #1f3530; --warn: #e2ad6b; --warn-soft: #3a2c1b;
+    --code-bg: #252622; --kw: #8fb2ee; --kw-soft: #1f2a3b; --vec: #d79ad9; --vec-soft: #36243a;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #161715; --surface: #1e1f1d; --text: #e9e7e1; --muted: #a3a199; --line: #34352f;
+  --accent: #7cc3ad; --accent-soft: #1f3530; --warn: #e2ad6b; --warn-soft: #3a2c1b;
+  --code-bg: #252622; --kw: #8fb2ee; --kw-soft: #1f2a3b; --vec: #d79ad9; --vec-soft: #36243a;
+}
+* { box-sizing: border-box; }
+html { -webkit-text-size-adjust: 100%; }
+body {
+  margin: 0; background: var(--bg); color: var(--text);
+  font: 17px/1.65 ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+}
+main { max-width: 760px; margin: 0 auto; padding: 48px 16px 96px; }
+header p.lede { font-size: 1.15rem; color: var(--muted); margin-top: 0; }
+h1 { font-size: 2.1rem; line-height: 1.2; margin: 0 0 12px; letter-spacing: -0.01em; }
+h2 { font-size: 1.45rem; margin: 56px 0 12px; padding-top: 8px; border-top: 1px solid var(--line); }
+h3 { font-size: 1.1rem; margin: 32px 0 8px; }
+a { color: var(--accent); }
+code, pre { font: 0.88em/1.55 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+code { background: var(--code-bg); padding: 1px 5px; border-radius: 4px; }
+pre { background: var(--code-bg); padding: 14px 16px; border-radius: 8px; overflow-x: auto; }
+pre code { background: none; padding: 0; }
+nav.toc { background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 14px 20px; margin: 28px 0; }
+nav.toc ol { margin: 6px 0 0; padding-left: 20px; }
+.callout { background: var(--accent-soft); border-radius: 10px; padding: 14px 18px; margin: 20px 0; }
+.callout.warn { background: var(--warn-soft); }
+.callout strong:first-child { display: block; margin-bottom: 2px; }
+table { border-collapse: collapse; width: 100%; margin: 16px 0; font-size: 0.95rem; }
+th, td { text-align: left; padding: 8px 10px; border-bottom: 1px solid var(--line); vertical-align: top; }
+th { color: var(--muted); font-weight: 600; }
+td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
+td.num { white-space: nowrap; }
+.table-wrap { overflow-x: auto; }
+figure { margin: 24px 0; }
+figcaption { color: var(--muted); font-size: 0.9rem; margin-top: 6px; }
+svg text { font-family: ui-sans-serif, system-ui, -apple-system, sans-serif; }
+.steps { counter-reset: step; list-style: none; padding: 0; }
+.steps > li { counter-increment: step; position: relative; padding-left: 40px; margin: 14px 0; }
+.steps > li::before {
+  content: counter(step); position: absolute; left: 0; top: 1px; width: 26px; height: 26px; border-radius: 50%;
+  background: var(--accent); color: var(--bg); font-weight: 700; font-size: 0.85rem; display: grid; place-items: center;
+}
+.rank-lists { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; margin: 16px 0; }
+.rank-lists > div { background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; min-width: 0; }
+.rank-lists h4 { margin: 0 0 6px; font-size: 0.85rem; text-transform: uppercase; letter-spacing: 0.04em; }
+.rank-lists ol { margin: 0; padding-left: 20px; font-size: 0.82rem; line-height: 1.45; }
+.rank-lists li { margin: 4px 0; overflow-wrap: anywhere; }
+.k { color: var(--kw); } .v { color: var(--vec); } .h { color: var(--accent); }
+@media (max-width: 640px) {
+  body { font-size: 16px; }
+  h1 { font-size: 1.7rem; }
+  .rank-lists { grid-template-columns: 1fr; }
+}
+footer { color: var(--muted); font-size: 0.9rem; margin-top: 64px; }
+</style>
+</head>
+<body>
+<main>
+<header>
+  <h1>How local-infra-rag answers questions about your repos</h1>
+  <p class="lede">A plain-language guide to retrieval-augmented generation (RAG), and to how this project uses it
+  to answer questions about code, Terraform and Kubernetes with a 4-billion-parameter model on a laptop.</p>
+</header>
+
+<nav class="toc" aria-label="Contents">
+  <strong>Contents</strong>
+  <ol>
+    <li><a href="#what">What RAG is</a></li>
+    <li><a href="#why">Why not just ask the model?</a></li>
+    <li><a href="#pipeline">The pipeline at a glance</a></li>
+    <li><a href="#index">Indexing: turning repos into searchable chunks</a></li>
+    <li><a href="#search">Search: keywords plus meaning</a></li>
+    <li><a href="#answer">Answering: the prompt and the citation check</a></li>
+    <li><a href="#llama">How llama.cpp runs the models</a></li>
+    <li><a href="#results">Does it help? RAG against the bare model</a></li>
+    <li><a href="#limits">Limits</a></li>
+  </ol>
+</nav>
+
+<h2 id="what">1. What RAG is</h2>
+<p>A language model only knows what was in its training data. Your private repositories were not in it, so if you
+ask a model "how many times is a job retried before it goes to the dead-letter queue?", it can only guess.</p>
+<p><strong>Retrieval-augmented generation</strong> fixes this with one idea: before the model answers, a search step
+finds the passages of your own files that are most likely to hold the answer and pastes them into the prompt. The
+model is told to answer <em>only</em> from those passages and to say which passage each claim came from.</p>
+<div class="callout">
+  <strong>An open-book exam</strong>
+  Without RAG, the model takes the exam from memory. With RAG, it gets the right pages of the textbook first, and has
+  to write the page number next to each answer. Most of the work, and most of the failures, are in finding the right
+  pages.
+</div>
+<p>So a RAG system has two halves that you can test separately:</p>
+<ul>
+  <li><strong>Retrieval:</strong> did the search put the passage with the answer into the prompt?</li>
+  <li><strong>Generation:</strong> given that passage, did the model read it correctly, quote it, and cite it?</li>
+</ul>
+
+<h2 id="why">2. Why not just ask the model?</h2>
+<p>There are three other options, and each fails for a different reason:</p>
+<div class="table-wrap"><table>
+  <thead><tr><th>Option</th><th>Why it does not work here</th></tr></thead>
+  <tbody>
+    <tr><td>Ask the model as it is</td><td>It has never seen your repos. It answers from general knowledge
+      ("SQS defaults to…") or makes values up. Section 8 measures this.</td></tr>
+    <tr><td>Paste every file into the prompt</td><td>Three real repos come to about 21,000 chunks, millions of tokens.
+      A small local model has a context window of tens of thousands of tokens, and gets slower and less accurate as
+      the prompt grows.</td></tr>
+    <tr><td>Fine-tune the model on the repos</td><td>Costly, out of date after the next merge, and the model still
+      cannot tell you <em>where</em> a value came from, so you cannot check it.</td></tr>
+  </tbody>
+</table></div>
+<p>RAG keeps the knowledge in a search index that rebuilds in seconds, keeps the prompt small (8 passages), and every
+answer comes with file and line references you can open.</p>
+
+<h2 id="pipeline">3. The pipeline at a glance</h2>
+<figure>
+<svg viewBox="0 0 720 360" width="100%" role="img" aria-labelledby="pipe-title pipe-desc">
+  <title id="pipe-title">The local-infra-rag pipeline</title>
+  <desc id="pipe-desc">At index time, repo files are chunked, and each chunk goes into a keyword index and gets an embedding, both stored in one SQLite file. At question time, the question runs through keyword and vector search, the results are fused, the top 8 go into the prompt, the model answers with citations, and the citations are checked.</desc>
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="var(--muted)"/>
+    </marker>
+  </defs>
+  <g font-size="13" fill="var(--text)">
+    <text x="0" y="18" font-weight="700" fill="var(--muted)" font-size="12" letter-spacing="1">ONCE, WHEN THE REPOS CHANGE</text>
+    <rect x="0" y="34" width="120" height="54" rx="8" fill="var(--surface)" stroke="var(--line)"/>
+    <text x="60" y="58" text-anchor="middle">Repo files</text>
+    <text x="60" y="76" text-anchor="middle" fill="var(--muted)" font-size="11">git-tracked only</text>
+    <rect x="160" y="34" width="130" height="54" rx="8" fill="var(--surface)" stroke="var(--line)"/>
+    <text x="225" y="58" text-anchor="middle">Chunker</text>
+    <text x="225" y="76" text-anchor="middle" fill="var(--muted)" font-size="11">by heading, block, def</text>
+    <rect x="330" y="10" width="160" height="44" rx="8" fill="var(--kw-soft)" stroke="var(--kw)"/>
+    <text x="410" y="37" text-anchor="middle">Keyword index (FTS5)</text>
+    <rect x="330" y="68" width="160" height="44" rx="8" fill="var(--vec-soft)" stroke="var(--vec)"/>
+    <text x="410" y="95" text-anchor="middle">Embeddings (1024-d)</text>
+    <rect x="540" y="34" width="150" height="54" rx="8" fill="var(--surface)" stroke="var(--line)"/>
+    <text x="615" y="58" text-anchor="middle">One SQLite file</text>
+    <text x="615" y="76" text-anchor="middle" fill="var(--muted)" font-size="11">chunks + both indexes</text>
+    <line x1="120" y1="61" x2="156" y2="61" stroke="var(--muted)" marker-end="url(#arrow)"/>
+    <line x1="290" y1="56" x2="326" y2="34" stroke="var(--muted)" marker-end="url(#arrow)"/>
+    <line x1="290" y1="66" x2="326" y2="88" stroke="var(--muted)" marker-end="url(#arrow)"/>
+    <line x1="490" y1="34" x2="536" y2="56" stroke="var(--muted)" marker-end="url(#arrow)"/>
+    <line x1="490" y1="90" x2="536" y2="68" stroke="var(--muted)" marker-end="url(#arrow)"/>
+
+    <text x="0" y="168" font-weight="700" fill="var(--muted)" font-size="12" letter-spacing="1">EVERY QUESTION</text>
+    <rect x="0" y="184" width="110" height="54" rx="8" fill="var(--surface)" stroke="var(--line)"/>
+    <text x="55" y="215" text-anchor="middle">Question</text>
+    <rect x="145" y="176" width="140" height="34" rx="8" fill="var(--kw-soft)" stroke="var(--kw)"/>
+    <text x="215" y="198" text-anchor="middle">Keyword top 50</text>
+    <rect x="145" y="214" width="140" height="34" rx="8" fill="var(--vec-soft)" stroke="var(--vec)"/>
+    <text x="215" y="236" text-anchor="middle">Vector top 50</text>
+    <rect x="320" y="184" width="120" height="54" rx="8" fill="var(--accent-soft)" stroke="var(--accent)"/>
+    <text x="380" y="208" text-anchor="middle">Fuse (RRF)</text>
+    <text x="380" y="226" text-anchor="middle" fill="var(--muted)" font-size="11">keep top 8</text>
+    <rect x="475" y="184" width="100" height="54" rx="8" fill="var(--surface)" stroke="var(--line)"/>
+    <text x="525" y="208" text-anchor="middle">Prompt</text>
+    <text x="525" y="226" text-anchor="middle" fill="var(--muted)" font-size="11">[1]…[8]</text>
+    <rect x="610" y="184" width="100" height="54" rx="8" fill="var(--surface)" stroke="var(--line)"/>
+    <text x="660" y="208" text-anchor="middle">Chat model</text>
+    <text x="660" y="226" text-anchor="middle" fill="var(--muted)" font-size="11">Qwen3.5-4B</text>
+    <rect x="430" y="290" width="280" height="54" rx="8" fill="var(--surface)" stroke="var(--line)"/>
+    <text x="570" y="314" text-anchor="middle">Answer with [n] citations</text>
+    <text x="570" y="332" text-anchor="middle" fill="var(--muted)" font-size="11">numbers that point at nothing are flagged</text>
+    <line x1="110" y1="203" x2="141" y2="194" stroke="var(--muted)" marker-end="url(#arrow)"/>
+    <line x1="110" y1="219" x2="141" y2="230" stroke="var(--muted)" marker-end="url(#arrow)"/>
+    <line x1="285" y1="194" x2="316" y2="203" stroke="var(--muted)" marker-end="url(#arrow)"/>
+    <line x1="285" y1="230" x2="316" y2="219" stroke="var(--muted)" marker-end="url(#arrow)"/>
+    <line x1="440" y1="211" x2="471" y2="211" stroke="var(--muted)" marker-end="url(#arrow)"/>
+    <line x1="575" y1="211" x2="606" y2="211" stroke="var(--muted)" marker-end="url(#arrow)"/>
+    <line x1="660" y1="238" x2="660" y2="286" stroke="var(--muted)" marker-end="url(#arrow)"/>
+    <line x1="615" y1="88" x2="400" y2="180" stroke="var(--line)" stroke-dasharray="4 4"/>
+    <text x="520" y="150" fill="var(--muted)" font-size="11">searches read the file</text>
+  </g>
+</svg>
+<figcaption>Indexing runs once per repo change. Everything below the line runs for every question, in 3 to 11 seconds
+on an M4 Pro (median 4), almost all of it in the chat model.</figcaption>
+</figure>
+
+<h2 id="index">4. Indexing: turning repos into searchable chunks</h2>
+<ol class="steps">
+  <li><strong>Pick the files.</strong> In a git repository, only the files git tracks are read, so virtualenvs,
+    build output and <code>node_modules</code> never get in. Files that usually hold secrets
+    (<code>.env*</code>, <code>*.tfvars</code>, <code>*.tfstate</code>, keys, kubeconfigs) are always skipped,
+    whatever the config says.</li>
+  <li><strong>Cut each file into chunks along its own structure.</strong> A chunk should be one thing you would cite:
+    <ul>
+      <li>Markdown: one section per heading, named by its heading path (<code>Runbook &gt; Jobs stuck in PENDING</code>);</li>
+      <li>Terraform: one top-level block, named by its address (<code>aws_sqs_queue.dlq</code>, <code>var.max_receive_count</code>);</li>
+      <li>Python: one top-level function or class, plus the module code between them (imports, constants);</li>
+      <li>YAML: one document between <code>---</code> lines, named <code>Kind/name</code>;</li>
+      <li>anything else: overlapping 60-line windows.</li>
+    </ul>
+    Each chunk keeps its exact start and end line, which is what the answer cites.</li>
+  <li><strong>Index the words.</strong> SQLite's built-in full-text search (FTS5) indexes the path, the chunk's name,
+    its text, and its camelCase names split into words, so "max replica count" finds <code>maxReplicaCount</code>.</li>
+  <li><strong>Index the meaning.</strong> An embedding model (Qwen3-Embedding-0.6B) turns each chunk into a list of
+    1,024 numbers. Chunks about similar things get similar lists, even when they share no words. The vectors are
+    cached by a hash of the chunk, so re-indexing only embeds chunks that changed.</li>
+</ol>
+<p>Here is one real chunk from the demo corpus, the way it is stored:</p>
+<pre><code>path:   infra/terraform/modules/queue/variables.tf   lines 11-15
+symbol: var.max_receive_count
+text:
+variable "max_receive_count" {
+  type        = number
+  default     = 5
+  description = "Receives before a message moves to the dead-letter queue"
+}</code></pre>
+
+<h2 id="search">5. Search: keywords plus meaning</h2>
+<p>Infrastructure questions mix two kinds of words, and each kind of search is good at one of them:</p>
+<ul>
+  <li><strong class="k">Keyword search (BM25)</strong> scores a chunk higher when it contains the question's words,
+    more so for rare words and short chunks. It is exact: it finds <code>max_receive_count</code> when you type it,
+    but misses "how long do we keep uploads" when the file says <code>expiration_days</code>.</li>
+  <li><strong class="v">Vector search</strong> embeds the question the same way as the chunks and returns the chunks
+    whose vectors point in the closest direction (cosine similarity). It understands paraphrases but blurs exact
+    names: <code>dlq_retention</code> and <code>queue_retention</code> look almost the same to it.</li>
+</ul>
+<p>Each search returns its 50 best chunks. They are merged with <strong>reciprocal rank fusion</strong>: a chunk gets
+<code>1 / (60 + rank)</code> from each list it appears in, and the sums are sorted. Rank matters, raw scores do not,
+so the two searches never need to be put on the same scale. A chunk that both searches like rises to the top.</p>
+<p>Plain fusion has one weakness: a chunk that is first in one list and absent from the other scores
+<code>1/61 ≈ 0.0164</code>, less than a chunk that is 4th in one list and 5th in the other (<code>1/64 + 1/65 ≈ 0.0310</code>). An
+exact hit on a rare name is often exactly that chunk. So the top 2 of each list are always kept in the final 8.</p>
+
+<p>The real result for <em>"how many receives before the dead-letter queue"</em>, top 5 of each:</p>
+<div class="rank-lists">
+  <div><h4 class="k">Keyword</h4><ol>
+    <li>queue/variables.tf · var.max_receive_count</li>
+    <li>runbook.md · Redrive the dead-letter queue</li>
+    <li>queue/variables.tf · var.name</li>
+    <li>runbook.md · Jobs stuck in PENDING</li>
+    <li>queue/main.tf · aws_sqs_queue.dlq</li>
+  </ol></div>
+  <div><h4 class="v">Vector</h4><ol>
+    <li>queue/variables.tf · var.max_receive_count</li>
+    <li>architecture.md · Failure handling</li>
+    <li>runbook.md · Jobs stuck in PENDING</li>
+    <li>queue/main.tf · aws_sqs_queue.this</li>
+    <li>queue/main.tf · aws_sqs_queue.dlq</li>
+  </ol></div>
+  <div><h4 class="h">Fused</h4><ol>
+    <li>queue/variables.tf · var.max_receive_count</li>
+    <li>runbook.md · Jobs stuck in PENDING</li>
+    <li>architecture.md · Failure handling</li>
+    <li>runbook.md · Redrive the dead-letter queue</li>
+    <li>queue/main.tf · aws_sqs_queue.dlq</li>
+  </ol></div>
+</div>
+<p>Both searches agree on the first result here. On real repos they often do not, and fusion is what makes hybrid
+search the only mode that put every expected file into the 8 excerpts on the demo questions.</p>
+
+<h2 id="answer">6. Answering: the prompt and the citation check</h2>
+<p>The 8 fused chunks are numbered and pasted into the prompt, each with its location:</p>
+<pre><code>[1] demo:infra/terraform/modules/queue/variables.tf:11-15 (var.max_receive_count)
+```
+variable "max_receive_count" { ... default = 5 ... }
+```
+[2] demo:docs/runbook.md:3-7 (Runbook &gt; Jobs stuck in PENDING)
+...
+Question: How many times is a job received before it moves to the dead-letter queue?</code></pre>
+<p>The system prompt sets the rules: use only the excerpts, cite each claim as <code>[n]</code>, say which
+environment differs, quote values exactly, and if the excerpts do not hold the answer, reply exactly
+<em>"I could not find this in the indexed sources."</em> The real answer to that question:</p>
+<pre><code>A job is received up to **5** times before moving to the dead-letter queue.
+
+This limit is defined by the `max_receive_count` variable in the Terraform configuration, which
+defaults to 5 [2]. The architecture documentation confirms that after this maximum receive count,
+the message moves to the dead-letter queue [3].</code></pre>
+<p>(The eval words the question a little differently from the search example above, so the excerpts come in a
+slightly different order: here [2] is the variable and [3] the architecture doc.)</p>
+<p>After the answer comes back, the code checks it. Every <code>[n]</code> must point at an excerpt that was in the
+prompt; a number that points at nothing means the model invented a source, and it is flagged. The cited excerpts are
+then printed with their file and line, so you can open them.</p>
+<div class="callout warn">
+  <strong>The model is not the one who decides what is true.</strong>
+  RAG narrows what the model reads, it does not make the model infallible. The citations are there so that a person
+  can check an answer in seconds instead of trusting it.
+</div>
+
+<h2 id="llama">7. How llama.cpp runs the models</h2>
+<p><a href="https://github.com/ggml-org/llama.cpp">llama.cpp</a> is a C/C++ engine that runs language models on
+ordinary hardware. This project starts two copies of its <code>llama-server</code>: one for chat, one for embeddings.
+Both speak the same HTTP API as OpenAI (<code>/v1/chat/completions</code>, <code>/v1/embeddings</code>), so the Python
+code is a few lines of <code>httpx</code>, and you can point it at any other compatible server.</p>
+<h3>The model file: GGUF and quantization</h3>
+<p>A <code>.gguf</code> file holds everything the server needs: the weights, the tokenizer, the model's shape, and
+its chat template. The weights are <strong>quantized</strong>: instead of 16 bits per number, <code>Q4_K_M</code>
+stores most of them in about 4 bits, in small blocks that each carry their own scale, and keeps a few sensitive
+tensors at higher precision. A 4-billion-parameter model shrinks from about 8 GB to 2.7 GB, with a small loss of
+quality.</p>
+<h3>Where the time goes</h3>
+<ul>
+  <li><strong>Prompt processing (prefill).</strong> The whole prompt, about 3,000 to 6,000 tokens of excerpts, is
+    processed in parallel batches on the GPU. On Apple Silicon this uses Metal; <code>-ngl 99</code> puts every layer
+    on the GPU, and the CPU and GPU share the same memory.</li>
+  <li><strong>Generation (decode).</strong> The answer is produced one token at a time. Each token needs a pass over
+    all 2.7 GB of weights, so speed is limited by memory bandwidth more than by compute: roughly bandwidth divided by
+    model size. A smaller file means faster answers.</li>
+  <li><strong>The KV cache.</strong> For every token already seen, the model keeps intermediate "keys" and "values"
+    so the next token does not recompute them. <code>-c 16384</code> reserves room for 16,384 tokens of it.</li>
+</ul>
+<h3>From messages to tokens and back</h3>
+<p>A chat model does not see "messages"; it sees one long token sequence with special markers for system, user and
+assistant turns. <code>--jinja</code> tells the server to build that sequence with the template stored in the GGUF.
+The template also has switches: this project sends <code>enable_thinking: false</code>, so Qwen3.5 answers directly
+instead of writing a long reasoning section first. Reading 8 excerpts needs no long reasoning.</p>
+<p>Each next token is drawn from the model's probabilities. <code>--temp 0.7 --top-k 20 --top-p 0.8 --min-p 0</code>
+are the model card's settings: keep only the 20 most likely tokens, then the smallest set covering 80% of the
+probability, then sample with a little randomness.</p>
+<h3>The embedding server</h3>
+<p>With <code>--embedding --pooling last</code>, the server runs the text through the embedding model and returns the
+hidden state of the last token as the vector, which is how Qwen3-Embedding was trained to be used. Questions get a
+one-line instruction in front ("Given a question about a software project, retrieve…"); chunks do not. The vectors
+are normalised, so similarity is a single matrix multiplication in numpy.</p>
+
+<h2 id="results">8. Does it help? RAG against the bare model</h2>
+<p>The same model, Qwen3.5-4B Q4_K_M with thinking off, answered the 14 demo questions three ways: as a plain chat
+(only the question, no system prompt); with only the question but the same "say you could not find it" rule the RAG
+prompt has; and with RAG (the 8 retrieved excerpts).</p>
+<div class="table-wrap"><table id="results-table">
+  <thead><tr><th>Check</th><th class="num">Plain chat</th><th class="num">Told it may refuse</th><th class="num">With RAG</th></tr></thead>
+  <tbody>
+    <tr><td>Correct answer, with the expected values</td><td class="num">0 / 12</td><td class="num">0 / 12</td><td class="num">11 / 12</td></tr>
+    <tr><td>Wrong or invented answer</td><td class="num">12 / 12</td><td class="num">1 / 12</td><td class="num">1 / 12, partly right</td></tr>
+    <tr><td>"Not found" to an answerable question</td><td class="num">0 / 12</td><td class="num">11 / 12</td><td class="num">0 / 12</td></tr>
+    <tr><td>"Not found" to the 2 unanswerable ones</td><td class="num">0 / 2</td><td class="num">2 / 2</td><td class="num">2 / 2</td></tr>
+    <tr><td>Cites the file it came from</td><td class="num">no</td><td class="num">no</td><td class="num">12 / 12</td></tr>
+    <tr><td>Median time per answer</td><td class="num">10.2 s</td><td class="num">0.3 s</td><td class="num">4.0 s</td></tr>
+    <tr><td>Median tokens generated</td><td class="num">555</td><td class="num">11</td><td class="num">90</td></tr>
+  </tbody>
+</table></div>
+<p>In plain chat the model answered every question with confidence and got none right. Asked how many receives
+before the dead-letter queue, it said "up to 7 times" (the demo sets 5) and invented a config field,
+<code>MaxRetryAttempts</code>. Told it may refuse, it refused nearly everything: honest, but no help. With RAG it was
+right on 11 of 12, and every answer pointed at the file it came from.</p>
+<p>RAG costs about 4 seconds, most of it spent reading the prompt. A plain-chat guess is slower, because without facts
+to quote the model writes a long general explanation.</p>
+<p>The demo service is fictional, so the bare model cannot know its values. That is the point: your own repos are
+just as unknown to it.</p>
+
+<h2 id="limits">9. Limits</h2>
+<ul>
+  <li><strong>Retrieval is the ceiling.</strong> If the passage with the answer is not among the 8 excerpts, the model
+    cannot answer. Most remaining misses are of this kind.</li>
+  <li><strong>Questions that need the whole repo</strong> ("list every queue and its retention") need more than 8
+    excerpts. Raise <code>-k</code>, or ask narrower questions.</li>
+  <li><strong>Small evals.</strong> 14 demo questions are enough to catch regressions, not to rank models finely.
+    Write the questions you really ask into <code>eval/&lt;name&gt;.local.yaml</code>.</li>
+  <li><strong>Indexing is a full rebuild.</strong> Fast for a few repos, because embeddings are cached; not built for
+    millions of files.</li>
+</ul>
+
+<footer>
+  <p>local-infra-rag is MIT licensed. The code is in <code>src/irag/</code>; a file-by-file walkthrough is in
+  <a href="walkthrough.md">docs/walkthrough.md</a>.</p>
+</footer>
+</main>
+</body>
+</html>

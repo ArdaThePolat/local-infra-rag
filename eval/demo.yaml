@@ -1,0 +1,72 @@
+# Retrieval + answer eval for the demo corpus. Your own questions go in
+# eval/<name>.local.yaml (gitignored), same format; see src/irag/evaluate.py.
+
+- id: max-upload
+  q: What is the largest upload the API accepts, and how do I change it?
+  expect: [api/app/config.py, docs/configuration.md]
+  answer_contains: ["20", "PIXELPOST_MAX_UPLOAD_MB"]
+
+- id: dlq-retries
+  q: How many times is a job received before it moves to the dead-letter queue?
+  expect: [infra/terraform/modules/queue/variables.tf, infra/terraform/modules/queue/main.tf]
+  answer_contains: ["5"]
+
+- id: originals-retention
+  q: How long are original uploads kept in dev compared with prod?
+  expect: [infra/terraform/envs/dev/main.tf, infra/terraform/envs/prod/main.tf]
+  answer_contains: ["7", "30"]
+
+- id: prod-max-replicas
+  q: What is the maximum number of worker replicas in production?
+  expect: [deploy/k8s/overlays/prod/scaledobject-patch.yaml]
+  answer_contains: ["50"]
+
+- id: scaling-trigger
+  q: What makes the worker scale up, and at what threshold?
+  expect: [deploy/k8s/base/keda-scaledobject.yaml]
+  answer_contains: ["10"]
+
+- id: redrive
+  q: Jobs are stuck in PENDING. How do I get the failed messages processed again?
+  expect: [docs/runbook.md]
+  answer_contains: ["start-message-move-task"]
+
+- id: thumbnail-sizes
+  q: Which thumbnail sizes are produced and in what image format?
+  expect: [worker/worker.py, docs/configuration.md, deploy/k8s/base/worker-deployment.yaml]
+  answer_contains: ["128", "512", "webp"]
+
+- id: send-failure
+  q: What happens when the API cannot send a job to the queue?
+  expect: [api/app/queue.py, api/app/errors.py]
+  answer_contains: ["503"]
+
+- id: status-endpoint
+  q: Which endpoint do clients poll for job status?
+  expect: [api/app/main.py, docs/architecture.md]
+  answer_contains: ["/v1/thumbnails/{job_id}"]
+
+- id: pitr
+  q: Is point-in-time recovery enabled on the jobs table, and in which environments?
+  expect: [infra/terraform/envs/prod/main.tf]
+  answer_contains: ["prod"]
+
+- id: visibility-timeout
+  q: What is the queue visibility timeout in prod, and does the worker extend it?
+  expect: [infra/terraform/envs/prod/main.tf, worker/worker.py]
+  answer_contains: ["180", "120"]
+
+- id: dlq-alarm
+  q: Is there an alert when messages land in the dead-letter queue?
+  expect: [infra/terraform/modules/queue/main.tf]
+  answer_contains: ["dlq-not-empty|dlq_not_empty"]
+
+- id: no-db-password
+  q: What is the database password the API uses?
+  expect: []
+  unanswerable: true
+
+- id: no-cdn
+  q: Which CDN serves the thumbnails, and what is its cache TTL?
+  expect: []
+  unanswerable: true

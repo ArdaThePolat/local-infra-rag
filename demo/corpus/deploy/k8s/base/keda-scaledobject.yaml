@@ -1,0 +1,18 @@
+apiVersion: keda.sh/v1alpha1
+kind: ScaledObject
+metadata:
+  name: pixelpost-worker
+spec:
+  scaleTargetRef:
+    name: pixelpost-worker
+  minReplicaCount: 0
+  maxReplicaCount: 20
+  cooldownPeriod: 300
+  triggers:
+    - type: aws-sqs-queue
+      authenticationRef:
+        name: pixelpost-keda-aws
+      metadata:
+        queueURLFromEnv: PIXELPOST_QUEUE_URL
+        queueLength: "10"
+        awsRegion: us-east-1

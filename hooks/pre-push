@@ -1,0 +1,4 @@
+#!/bin/sh
+# Second line of defence: re-check every tracked file before anything leaves the machine.
+# (A commit made with --no-verify skipped pre-commit; this still runs unless push --no-verify.)
+exec python3 "$(git rev-parse --show-toplevel)/scripts/privacy_check.py" --all

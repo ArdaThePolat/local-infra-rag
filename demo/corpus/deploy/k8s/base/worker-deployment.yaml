@@ -1,0 +1,32 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: pixelpost-worker
+  labels:
+    app: pixelpost-worker
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: pixelpost-worker
+  template:
+    metadata:
+      labels:
+        app: pixelpost-worker
+    spec:
+      serviceAccountName: pixelpost-worker
+      terminationGracePeriodSeconds: 150
+      containers:
+        - name: worker
+          image: pixelpost/worker:latest
+          env:
+            - name: THUMBNAIL_SIZES
+              value: "128,256,512"
+            - name: WORKER_CONCURRENCY
+              value: "4"
+          resources:
+            requests:
+              cpu: "1"
+              memory: 1Gi
+            limits:
+              memory: 2Gi
